@@ -416,24 +416,48 @@ function hue(s){var h=0;s=String(s);for(var i=0;i<s.length;i++)h=(h*31+s.charCod
 function chip(s){return s?'<span class="chip" style="--h:'+hue(s)+'">'+esc(s)+'</span>':''}
 function reduced(){return window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches}
 
-/* Panggilan ke server lewat google.script.run (halaman disajikan langsung dari Apps Script). */
+/* URL Web App Apps Script (deployment "Execute as: Me", "Who has access: Anyone").
+   Hanya dipakai bila halaman dibuka dari GitHub Pages. Isi dengan URL /exec dari Apps Script. */
+var APP_API_URL='https://script.google.com/macros/s/AKfycbxaahG9hEZWh_Pwi1gQN8nH45MbW5dr0eGotWQqkNR8MhSKwNnGE-CPGed8G7PrTPvapA/exec';
+
+function callDone(j,resolve,reject){
+  if(!j||!j.ok){
+    var m=(j&&j.error)||'Terjadi kesalahan';
+    if(m.indexOf('SESSION_EXPIRED')>=0){forceLogout();return reject(new Error('Sesi berakhir, silakan login ulang.'))}
+    return reject(new Error(m.replace(/^Error:\s*/,'')));
+  }
+  resolve(j.data);
+}
 function call(fn){
   var args=Array.prototype.slice.call(arguments,1);
-  return new Promise(function(resolve,reject){
-    google.script.run
-      .withSuccessHandler(function(txt){
+  var hasGoogle=(typeof google!=='undefined')&&google.script&&google.script.run;
+  if(hasGoogle){
+    /* halaman disajikan dari Apps Script */
+    return new Promise(function(resolve,reject){
+      google.script.run
+        .withSuccessHandler(function(txt){
+          var j;
+          try{j=JSON.parse(txt)}catch(e){return reject(new Error('Respons server tidak valid.'))}
+          callDone(j,resolve,reject);
+        })
+        .withFailureHandler(function(e){reject(new Error((e&&e.message)||String(e)))})
+        .apiRun({fn:fn,args:args});
+    });
+  }
+  /* halaman dibuka dari GitHub Pages: panggil Web App lewat fetch */
+  if(!APP_API_URL||APP_API_URL.indexOf('PASTE_')===0)
+    return Promise.reject(new Error('URL server belum diisi di index.html (APP_API_URL).'));
+  return fetch(APP_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({fn:fn,args:args}),redirect:'follow'})
+    .catch(function(){throw new Error('Tidak bisa terhubung ke server. Periksa koneksi internet atau URL server.')})
+    .then(function(r){return r.text()})
+    .then(function(txt){
+      return new Promise(function(resolve,reject){
         var j;
         try{j=JSON.parse(txt)}catch(e){return reject(new Error('Respons server tidak valid.'))}
-        if(!j.ok){
-          var m=j.error||'Terjadi kesalahan';
-          if(m.indexOf('SESSION_EXPIRED')>=0){forceLogout();return reject(new Error('Sesi berakhir, silakan login ulang.'))}
-          return reject(new Error(m.replace(/^Error:\s*/,'')));
-        }
-        resolve(j.data);
-      })
-      .withFailureHandler(function(e){reject(new Error((e&&e.message)||String(e)))})
-      .apiRun({fn:fn,args:args});
-  });
+        callDone(j,resolve,reject);
+      });
+    });
 }
 function api(fn){var a=Array.prototype.slice.call(arguments,1);a.unshift(S.token);a.unshift(fn);return call.apply(null,a)}
 function isAdmin(){return S.user&&S.user.role==='ADMIN'}
