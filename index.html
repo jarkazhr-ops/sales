@@ -416,48 +416,33 @@ function hue(s){var h=0;s=String(s);for(var i=0;i<s.length;i++)h=(h*31+s.charCod
 function chip(s){return s?'<span class="chip" style="--h:'+hue(s)+'">'+esc(s)+'</span>':''}
 function reduced(){return window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches}
 
-/* URL Web App Apps Script (deployment "Execute as: Me", "Who has access: Anyone").
-   Hanya dipakai bila halaman dibuka dari GitHub Pages. Isi dengan URL /exec dari Apps Script. */
-var APP_API_URL='https://script.google.com/macros/s/AKfycbxaahG9hEZWh_Pwi1gQN8nH45MbW5dr0eGotWQqkNR8MhSKwNnGE-CPGed8G7PrTPvapA/exec';
-
-function callDone(j,resolve,reject){
-  if(!j||!j.ok){
-    var m=(j&&j.error)||'Terjadi kesalahan';
-    if(m.indexOf('SESSION_EXPIRED')>=0){forceLogout();return reject(new Error('Sesi berakhir, silakan login ulang.'))}
-    return reject(new Error(m.replace(/^Error:\s*/,'')));
+/* Panggilan ke server. Di Apps Script memakai google.script.run; di luar (mis. GitHub Pages) memakai fetch ke API_URL. */
+var API_URL='https://script.google.com/macros/s/AKfycbwbnpHabBoFOCvVF2ilpsJYQOfPmh8BCD_tPTEKZHBhkXr5jqjyakV0R9GwGVxIKBt02g/exec'; /* URL deployment Apps Script, berakhiran /exec */
+function send(req){
+  if(window.google&&google.script&&google.script.run){
+    return new Promise(function(resolve,reject){
+      google.script.run.withSuccessHandler(resolve)
+        .withFailureHandler(function(e){reject(new Error((e&&e.message)||String(e)))})
+        .apiRun(req);
+    });
   }
-  resolve(j.data);
+  if(API_URL.indexOf('https://')!==0)return Promise.reject(new Error('API_URL belum diisi di index.html.'));
+  /* text/plain supaya browser tidak mengirim preflight, yang tidak didukung Apps Script */
+  return fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(req)})
+    .then(function(r){return r.text()});
 }
 function call(fn){
   var args=Array.prototype.slice.call(arguments,1);
-  var hasGoogle=(typeof google!=='undefined')&&google.script&&google.script.run;
-  if(hasGoogle){
-    /* halaman disajikan dari Apps Script */
-    return new Promise(function(resolve,reject){
-      google.script.run
-        .withSuccessHandler(function(txt){
-          var j;
-          try{j=JSON.parse(txt)}catch(e){return reject(new Error('Respons server tidak valid.'))}
-          callDone(j,resolve,reject);
-        })
-        .withFailureHandler(function(e){reject(new Error((e&&e.message)||String(e)))})
-        .apiRun({fn:fn,args:args});
-    });
-  }
-  /* halaman dibuka dari GitHub Pages: panggil Web App lewat fetch */
-  if(!APP_API_URL||APP_API_URL.indexOf('PASTE_')===0)
-    return Promise.reject(new Error('URL server belum diisi di index.html (APP_API_URL).'));
-  return fetch(APP_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body:JSON.stringify({fn:fn,args:args}),redirect:'follow'})
-    .catch(function(){throw new Error('Tidak bisa terhubung ke server. Periksa koneksi internet atau URL server.')})
-    .then(function(r){return r.text()})
-    .then(function(txt){
-      return new Promise(function(resolve,reject){
-        var j;
-        try{j=JSON.parse(txt)}catch(e){return reject(new Error('Respons server tidak valid.'))}
-        callDone(j,resolve,reject);
-      });
-    });
+  return send({fn:fn,args:args}).then(function(txt){
+    var j;
+    try{j=JSON.parse(txt)}catch(e){throw new Error('Respons server tidak valid.')}
+    if(!j.ok){
+      var m=j.error||'Terjadi kesalahan';
+      if(m.indexOf('SESSION_EXPIRED')>=0){forceLogout();throw new Error('Sesi berakhir, silakan login ulang.')}
+      throw new Error(m.replace(/^Error:\s*/,''));
+    }
+    return j.data;
+  });
 }
 function api(fn){var a=Array.prototype.slice.call(arguments,1);a.unshift(S.token);a.unshift(fn);return call.apply(null,a)}
 function isAdmin(){return S.user&&S.user.role==='ADMIN'}
@@ -824,7 +809,8 @@ function openTx(idx){
    '<div><label class="f">Team</label><select id="x_team">'+selOpts(L.TEAM,t.team,true)+'</select></div>'+
    '<div><label class="f">Nama FF</label><select id="x_ff">'+selOpts(L.FF,t.ff,true)+'</select></div>'+
    '<div><label class="f">Nama dokter</label><input id="x_dokter" list="dl_dok" value="'+esc(t.dokter)+'"><datalist id="dl_dok">'+L.DOKTER.map(function(x){return '<option value="'+esc(x)+'">'}).join('')+'</datalist></div>'+
-   '<div><label class="f">Nama KPDM</label><input id="x_kpdm" list="dl_kpdm" value="'+esc(t.kpdm)+'"><datalist id="dl_kpdm">'+(L.KPDM||[]).map(function(x){return '<option value="'+esc(x)+'">'}).join('')+'</datalist></div>'+
+   [0,1,2,3].map(function(i){var v=String(t.kpdm||'').split(';')[i]||'';return '<div><label class="f">Nama KPDM '+(i+1)+'</label><input id="x_kpdm'+(i+1)+'" list="dl_kpdm" value="'+esc(v.trim())+'"></div>'}).join('')+
+   '<datalist id="dl_kpdm">'+(L.KPDM||[]).map(function(x){return '<option value="'+esc(x)+'">'}).join('')+'</datalist>'+
    '<div><label class="f">Sales out / in</label><select id="x_jenis">'+selOpts(L.JENIS,t.jenis,false)+'</select></div>'+
    '</div><div class="note" style="margin-top:14px">Isi unit dengan angka negatif untuk retur. Memilih pelanggan atau produk dari master akan mengisi alamat, sektor, wilayah, kode, HNA, dan group secara otomatis.</div>'+
    '<div class="mfoot"><button class="btn sec" onclick="closeModal()">Batal</button><button class="btn" id="x_save">Simpan transaksi</button></div></div></div>';
@@ -890,7 +876,7 @@ function setSel(id,v){var s=$(id);if(!s||!v)return;var ok=Array.prototype.some.c
 function closeModal(){$('modalRoot').innerHTML=''}
 function saveTx(row){
   var g=function(k){return $('x_'+k).value};
-  var t={row:row,faktur:g('faktur'),tanggal:g('tanggal'),pelanggan:g('pelanggan'),alamat:g('alamat'),sektor:g('sektor'),wilayah:g('wilayah'),produk:g('produk'),kode:g('kode'),group:g('group'),hna:g('hna'),unit:g('unit'),diskon:g('diskon'),bulan:g('bulan'),tahun:g('tahun'),distributor:g('distributor'),team:g('team'),ff:g('ff'),dokter:g('dokter'),kpdm:g('kpdm'),jenis:g('jenis')};
+  var t={row:row,faktur:g('faktur'),tanggal:g('tanggal'),pelanggan:g('pelanggan'),alamat:g('alamat'),sektor:g('sektor'),wilayah:g('wilayah'),produk:g('produk'),kode:g('kode'),group:g('group'),hna:g('hna'),unit:g('unit'),diskon:g('diskon'),bulan:g('bulan'),tahun:g('tahun'),distributor:g('distributor'),team:g('team'),ff:g('ff'),dokter:g('dokter'),kpdm:[1,2,3,4].map(function(i){return g('kpdm'+i).trim()}).filter(Boolean).join('; '),jenis:g('jenis')};
   $('x_save').disabled=true;$('x_save').textContent='Menyimpan…';
   api('saveTransaction',t).then(function(r){
     closeModal();toast('Transaksi tersimpan'+(r&&r.ms?' (server '+secLabel(r.ms)+')':''));
@@ -1005,7 +991,7 @@ function openPw(){
 var IMP_ALIAS={'SEKTOR':'sektor','NAMA PELANGGAN':'pelanggan','PELANGGAN':'pelanggan','NAMA CUSTOMER':'pelanggan','ALAMAT PELANGGAN':'alamat','ALAMAT':'alamat',
   'FAKTUR':'faktur','NO FAKTUR':'faktur','NOMOR FAKTUR':'faktur','NO INVOICE':'faktur','TANGGAL':'tanggal','TGL':'tanggal','KODE BARANG':'kode','KODE':'kode',
   'NAMA PRODUK':'produk','PRODUK':'produk','NAMA BARANG':'produk','HNA':'hna','HARGA':'hna','UNIT':'unit','QTY':'unit','JUMLAH':'unit','TOTAL':'total','DISKON':'diskon',
-  'TAHUN':'tahun','DISTIRBUTOR':'distributor','DISTRIBUTOR':'distributor','TEAM':'team','NAMA FF':'ff','FF':'ff','NAMA DOKTER':'dokter','DOKTER':'dokter','NAMA KPDM':'kpdm','KPDM':'kpdm',
+  'TAHUN':'tahun','DISTIRBUTOR':'distributor','DISTRIBUTOR':'distributor','TEAM':'team','NAMA FF':'ff','FF':'ff','NAMA DOKTER':'dokter','DOKTER':'dokter','NAMA KPDM':'kpdm','KPDM':'kpdm','NAMA KPDM 1':'kpdm','KPDM 1':'kpdm','NAMA KPDM 2':'kpdm2','KPDM 2':'kpdm2','NAMA KPDM 3':'kpdm3','KPDM 3':'kpdm3','NAMA KPDM 4':'kpdm4','KPDM 4':'kpdm4',
   'SALES OUT':'jenis','JENIS':'jenis','SALES OUT/IN':'jenis','GROUP PRODUK':'group','GROUP':'group','WILAYAH':'wilayah'};
 var IMP_MAX=50000, IMP_CHECK_CHUNK=3000, IMP_COMMIT_CHUNK=1500;
 var XLSX_MIME='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -1034,7 +1020,7 @@ function stampNow(){var d=new Date();function p(n){return ('0'+n).slice(-2)}retu
 
 function downloadTemplate(){
   if(typeof XLSX==='undefined'){toast('Pustaka Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.',true);return}
-  var H=['FAKTUR','TANGGAL','NAMA PELANGGAN','ALAMAT PELANGGAN','SEKTOR','WILAYAH','NAMA PRODUK','HNA','UNIT','DISKON','Bulan','TAHUN','DISTRIBUTOR','TEAM','NAMA FF','NAMA DOKTER','NAMA KPDM','SALES OUT'];
+  var H=['FAKTUR','TANGGAL','NAMA PELANGGAN','ALAMAT PELANGGAN','SEKTOR','WILAYAH','NAMA PRODUK','HNA','UNIT','DISKON','Bulan','TAHUN','DISTRIBUTOR','TEAM','NAMA FF','NAMA DOKTER','NAMA KPDM','NAMA KPDM 2','NAMA KPDM 3','NAMA KPDM 4','SALES OUT'];
   var ws=XLSX.utils.aoa_to_sheet([H]);ws['!cols']=H.map(function(h){return {wch:Math.max(13,h.length+3)}});
   var guide=[['Kolom','Wajib?','Keterangan'],
     ['FAKTUR','Ya','Satu faktur boleh punya banyak baris (satu baris per produk). Faktur yang sudah ada di sistem ditolak seluruhnya.'],
@@ -1045,7 +1031,7 @@ function downloadTemplate(){
     ['HNA','Tidak','Jika kosong memakai HNA dari master produk.'],
     ['SALES OUT','Tidak','Isi SALES OUT atau SALES IN. Jika kosong dianggap SALES OUT.'],
     ['ALAMAT PELANGGAN, SEKTOR, WILAYAH','Hanya pelanggan baru','Dipakai hanya bila pelanggan belum ada di master.'],
-    ['NAMA KPDM','Tidak','Nama KPDM dari Master data > Nama KPDM. Kosongkan jika tidak ada.'],
+    ['NAMA KPDM, NAMA KPDM 2, 3, 4','Tidak','Maksimal 4 KPDM per baris, dari Master data > Nama KPDM. Boleh juga ditulis di satu kolom NAMA KPDM, dipisah titik koma (;). Kosongkan jika tidak ada.'],
     ['Urutan kolom','','Bebas. Kolom dibaca dari judul di baris pertama sheet DATA.']];
   var wg=XLSX.utils.aoa_to_sheet(guide);wg['!cols']=[{wch:28},{wch:9},{wch:90}];
   var wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'DATA');XLSX.utils.book_append_sheet(wb,wg,'PETUNJUK');
